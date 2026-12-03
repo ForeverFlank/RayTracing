@@ -1,5 +1,4 @@
 ﻿using System.Drawing;
-using System.Security.Principal;
 using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
@@ -9,7 +8,15 @@ namespace RayTracing;
 
 public class Program
 {
-    public unsafe static void Main()
+    private static IWindow _window = null!;
+    private static GL _gl = null!;
+    private static uint _vao;
+    private static uint _vbo;
+    private static uint _ebo;
+    private static uint _fullscreenProgram;
+    private static uint _texture;
+
+    public static void Main()
     {
         Directory.SetCurrentDirectory(AppContext.BaseDirectory);
 
@@ -20,178 +27,182 @@ public class Program
             VSync = true,
         };
 
-        var window = Window.Create(options);
+        _window = Window.Create(options);
 
-        window.Load += () =>
-        {
-            // gl setup
+        _window.Load += OnLoad;
+        _window.Update += OnUpdate;
 
-            var gl = window.CreateOpenGL();
+        _window.Run();
+    }
 
-            // fullscreen quad
+    public unsafe static void OnLoad()
+    {
+        // gl setup
 
-            var vao = gl.GenVertexArray();
-            gl.BindVertexArray(vao);
+        _gl = _window.CreateOpenGL();
+
+        // fullscreen quad
+
+        _vao = _gl.GenVertexArray();
+        _gl.BindVertexArray(_vao);
 
 
-            float[] vertices =
-            [
-                 1.0f,  1.0f,  0.0f,
+        float[] vertices =
+        [
+             1.0f,  1.0f,  0.0f,
                  1.0f, -1.0f,  0.0f,
                 -1.0f, -1.0f,  0.0f,
                 -1.0f,  1.0f,  0.0f,
             ];
 
-            var vbo = gl.GenBuffer();
-            gl.BindBuffer(BufferTargetARB.ArrayBuffer, vbo);
+        _vbo = _gl.GenBuffer();
+        _gl.BindBuffer(BufferTargetARB.ArrayBuffer, _vbo);
 
-            fixed (float* buf = vertices)
-            {
-                gl.BufferData(
-                    BufferTargetARB.ArrayBuffer, (nuint)(vertices.Length * sizeof(float)),
-                    buf, BufferUsageARB.StaticDraw);
-            }
+        fixed (float* buf = vertices)
+        {
+            _gl.BufferData(
+                BufferTargetARB.ArrayBuffer, (nuint)(vertices.Length * sizeof(float)),
+                buf, BufferUsageARB.StaticDraw);
+        }
 
 
-            uint[] indices =
-            [
-                0u, 1u, 3u,
+        uint[] indices =
+        [
+            0u, 1u, 3u,
                 1u, 2u, 3u
-            ];
+        ];
 
-            var ebo = gl.GenBuffer();
-            gl.BindBuffer(BufferTargetARB.ElementArrayBuffer, ebo);
+        _ebo = _gl.GenBuffer();
+        _gl.BindBuffer(BufferTargetARB.ElementArrayBuffer, _ebo);
 
-            fixed (uint* buf = indices)
-            {
-                gl.BufferData(
-                    BufferTargetARB.ElementArrayBuffer, (nuint)(indices.Length * sizeof(uint)),
-                    buf, BufferUsageARB.StaticDraw);
-            }
-
-
-            const uint positionLoc = 0;
-            gl.EnableVertexAttribArray(positionLoc);
-            gl.VertexAttribPointer(positionLoc, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), (void*)0);
+        fixed (uint* buf = indices)
+        {
+            _gl.BufferData(
+                BufferTargetARB.ElementArrayBuffer, (nuint)(indices.Length * sizeof(uint)),
+                buf, BufferUsageARB.StaticDraw);
+        }
 
 
-            gl.BindVertexArray(0);
-            gl.BindBuffer(BufferTargetARB.ArrayBuffer, 0);
-            gl.BindBuffer(BufferTargetARB.ElementArrayBuffer, 0);
-
-            // texture
-
-            var tex = gl.GenTexture();
-            gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindTexture(TextureTarget.Texture2D, tex);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
-            gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
-
-            gl.TexImage2D(
-                TextureTarget.Texture2D, 0, InternalFormat.Rgba32f, (uint)window.Size.X, (uint)window.Size.Y,
-                0, PixelFormat.Rgba, PixelType.Float, null);
-
-            gl.BindImageTexture(0, tex, 0, false, 0, BufferAccessARB.ReadWrite, InternalFormat.Rgba32f);
-
-            // fullscreen shader
-
-            var fullscreenVertexSource = File.ReadAllText("Shaders/Fullscreen.vert");
-
-            var fullscreenVertexShader = gl.CreateShader(ShaderType.VertexShader);
-            gl.ShaderSource(fullscreenVertexShader, fullscreenVertexSource);
-            gl.CompileShader(fullscreenVertexShader);
-            gl.GetShader(fullscreenVertexShader, ShaderParameterName.CompileStatus, out int vStatus);
-
-            if (vStatus != 1)
-                throw new Exception(
-                    "Fullscreen vertex shader failed to compile: " + gl.GetShaderInfoLog(fullscreenVertexShader));
+        const uint positionLoc = 0;
+        _gl.EnableVertexAttribArray(positionLoc);
+        _gl.VertexAttribPointer(positionLoc, 3, VertexAttribPointerType.Float, false, 3 * sizeof(float), (void*)0);
 
 
-            var fullscreenFragmentSource = File.ReadAllText("Shaders/Fullscreen.frag");
+        _gl.BindVertexArray(0);
+        _gl.BindBuffer(BufferTargetARB.ArrayBuffer, 0);
+        _gl.BindBuffer(BufferTargetARB.ElementArrayBuffer, 0);
 
-            var fullscreenFragmentShader = gl.CreateShader(ShaderType.FragmentShader);
-            gl.ShaderSource(fullscreenFragmentShader, fullscreenFragmentSource);
-            gl.CompileShader(fullscreenFragmentShader);
-            gl.GetShader(fullscreenFragmentShader, ShaderParameterName.CompileStatus, out int fStatus);
+        // texture
 
-            if (fStatus != 1)
-                throw new Exception(
-                    "Fullscreen vertex shader failed to compile: " + gl.GetShaderInfoLog(fullscreenFragmentShader));
+        _texture = _gl.GenTexture();
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, _texture);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapS, (int)TextureWrapMode.ClampToEdge);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureWrapT, (int)TextureWrapMode.ClampToEdge);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMagFilter, (int)TextureMagFilter.Nearest);
+        _gl.TexParameter(TextureTarget.Texture2D, TextureParameterName.TextureMinFilter, (int)TextureMinFilter.Nearest);
+
+        _gl.TexImage2D(
+            TextureTarget.Texture2D, 0, InternalFormat.Rgba32f, (uint)_window.Size.X, (uint)_window.Size.Y,
+            0, PixelFormat.Rgba, PixelType.Float, null);
+
+        _gl.BindImageTexture(0, _texture, 0, false, 0, BufferAccessARB.ReadWrite, InternalFormat.Rgba32f);
+
+        // fullscreen shader
+
+        var fullscreenVertexSource = File.ReadAllText("Shaders/Fullscreen.vert");
+
+        var fullscreenVertexShader = _gl.CreateShader(ShaderType.VertexShader);
+        _gl.ShaderSource(fullscreenVertexShader, fullscreenVertexSource);
+        _gl.CompileShader(fullscreenVertexShader);
+        _gl.GetShader(fullscreenVertexShader, ShaderParameterName.CompileStatus, out int vStatus);
+
+        if (vStatus != 1)
+            throw new Exception(
+                "Fullscreen vertex shader failed to compile: " + _gl.GetShaderInfoLog(fullscreenVertexShader));
 
 
-            var fullscreenProgram = gl.CreateProgram();
-            gl.AttachShader(fullscreenProgram, fullscreenVertexShader);
-            gl.AttachShader(fullscreenProgram, fullscreenFragmentShader);
-            gl.LinkProgram(fullscreenProgram);
+        var fullscreenFragmentSource = File.ReadAllText("Shaders/Fullscreen.frag");
 
-            gl.DetachShader(fullscreenProgram, fullscreenVertexShader);
-            gl.DetachShader(fullscreenProgram, fullscreenFragmentShader);
-            gl.DeleteShader(fullscreenVertexShader);
-            gl.DeleteShader(fullscreenFragmentShader);
+        var fullscreenFragmentShader = _gl.CreateShader(ShaderType.FragmentShader);
+        _gl.ShaderSource(fullscreenFragmentShader, fullscreenFragmentSource);
+        _gl.CompileShader(fullscreenFragmentShader);
+        _gl.GetShader(fullscreenFragmentShader, ShaderParameterName.CompileStatus, out int fStatus);
 
-            // compute shader
+        if (fStatus != 1)
+            throw new Exception(
+                "Fullscreen vertex shader failed to compile: " + _gl.GetShaderInfoLog(fullscreenFragmentShader));
 
-            var computeShaderSource = File.ReadAllText("Shaders/RTX.comp");
 
-            var computeShader = gl.CreateShader(ShaderType.ComputeShader);
-            gl.ShaderSource(computeShader, computeShaderSource);
-            gl.CompileShader(computeShader);
-            gl.GetShader(computeShader, ShaderParameterName.CompileStatus, out int cStatus);
+        _fullscreenProgram = _gl.CreateProgram();
+        _gl.AttachShader(_fullscreenProgram, fullscreenVertexShader);
+        _gl.AttachShader(_fullscreenProgram, fullscreenFragmentShader);
+        _gl.LinkProgram(_fullscreenProgram);
 
-            if (cStatus != 1)
-                throw new Exception(
-                    "Compute shader failed to compile: " + gl.GetShaderInfoLog(computeShader));
+        _gl.DetachShader(_fullscreenProgram, fullscreenVertexShader);
+        _gl.DetachShader(_fullscreenProgram, fullscreenFragmentShader);
+        _gl.DeleteShader(fullscreenVertexShader);
+        _gl.DeleteShader(fullscreenFragmentShader);
 
-            var computeProgram = gl.CreateProgram();
-            gl.AttachShader(computeProgram, computeShader);
-            gl.LinkProgram(computeProgram);
+        // compute shader
 
-            gl.DetachShader(computeProgram, computeShader);
-            gl.DeleteShader(computeShader);
+        var computeShaderSource = File.ReadAllText("Shaders/RTX.comp");
 
-            // execute compute shader
+        var computeShader = _gl.CreateShader(ShaderType.ComputeShader);
+        _gl.ShaderSource(computeShader, computeShaderSource);
+        _gl.CompileShader(computeShader);
+        _gl.GetShader(computeShader, ShaderParameterName.CompileStatus, out int cStatus);
 
-            gl.UseProgram(computeProgram);
-            gl.ActiveTexture(TextureUnit.Texture0);
-            gl.BindTexture(TextureTarget.Texture2D, tex);
-            gl.DispatchCompute((uint)window.Size.X, (uint)window.Size.Y, 1);
-            gl.MemoryBarrier(MemoryBarrierMask.ShaderImageAccessBarrierBit);
+        if (cStatus != 1)
+            throw new Exception(
+                "Compute shader failed to compile: " + _gl.GetShaderInfoLog(computeShader));
 
-            window.Update += (_) =>
-            {
-                // render to screen
+        var computeProgram = _gl.CreateProgram();
+        _gl.AttachShader(computeProgram, computeShader);
+        _gl.LinkProgram(computeProgram);
 
-                gl.Viewport(0, 0, (uint)window.Size.X, (uint)window.Size.Y);
-                gl.ClearColor(Color.Black);
-                gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+        _gl.DetachShader(computeProgram, computeShader);
+        _gl.DeleteShader(computeShader);
 
-                gl.BindVertexArray(vao);
+        // execute compute shader
 
-                gl.UseProgram(fullscreenProgram);
-                gl.ActiveTexture(TextureUnit.Texture0);
-                gl.BindTexture(TextureTarget.Texture2D, tex);
-                gl.Uniform1(2, 0);
+        _gl.UseProgram(computeProgram);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, _texture);
+        _gl.DispatchCompute((uint)_window.Size.X, (uint)_window.Size.Y, 1);
+        _gl.MemoryBarrier(MemoryBarrierMask.ShaderImageAccessBarrierBit);
 
-                gl.DrawElements(PrimitiveType.Triangles, (uint)indices.Length, DrawElementsType.UnsignedInt, null);
+        // cleaning up
 
-                // window.SwapBuffers();
-            };
+        // gl.DeleteProgram(_fullscreenProgram);
+        // gl.DeleteProgram(computeProgram);
 
-            // cleaning up
+        // gl.DeleteTexture(_texture);
 
-            // gl.DeleteProgram(fullscreenProgram);
-            // gl.DeleteProgram(computeProgram);
+        // gl.DeleteBuffer(_vbo);
+        // gl.DeleteBuffer(_ebo);
 
-            // gl.DeleteTexture(tex);
+        // gl.DeleteVertexArray(_vao);
 
-            // gl.DeleteBuffer(vbo);
-            // gl.DeleteBuffer(ebo);
+    }
 
-            // gl.DeleteVertexArray(vao);
-        };
+    public unsafe static void OnUpdate(double _)
+    {
+        // render to screen
 
-        window.Run();
+        _gl.Viewport(0, 0, (uint)_window.Size.X, (uint)_window.Size.Y);
+        _gl.ClearColor(Color.Black);
+        _gl.Clear(ClearBufferMask.ColorBufferBit | ClearBufferMask.DepthBufferBit);
+
+        _gl.BindVertexArray(_vao);
+
+        _gl.UseProgram(_fullscreenProgram);
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, _texture);
+        _gl.Uniform1(2, 0);
+
+        _gl.DrawElements(PrimitiveType.Triangles, 6, DrawElementsType.UnsignedInt, null);
+
+        // _window.SwapBuffers();
     }
 }
