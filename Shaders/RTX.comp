@@ -3,23 +3,71 @@
 const float PI = 3.14159265359;
 const float MAX_FLOAT = 3.402823466E+38;
 
+// structs
+
+struct Ray {
+    vec3 pos;
+    vec3 dir;
+};
+
+struct Material {
+    vec3 albedo;
+    vec3 emission;
+};
+
+struct Sphere {
+    vec3 pos;
+    float radius;
+    Material material;
+};
+
+// compute shader stuff
+
 layout (local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 layout (rgba32f, binding = 0) uniform image2D uImageOutput;
 
 uniform float uAspectRatio;
 
-void raySphere(
-    vec3 rayPos,
-    vec3 rayDir,
-    vec3 spherePos,
-    float sphereRadius,
-    out bool hit,
-    out vec3 normal)
+// helper functions
+
+uint pcg(inout uint state) {
+    state = state * uint(747796405) + uint(2891336453);
+    uint word = ((state >> ((state >> uint(28)) + uint(4))) ^ state) * uint(277803737);
+    return (word >> uint(22)) ^ word;
+}
+
+float randUniform(inout uint state)
 {
-    vec3 rayStart = rayPos - spherePos;
-    float b = 2.0 * dot(rayStart, rayDir);
-    float c = dot(rayStart, rayStart) - sphereRadius * sphereRadius;
+    return pcg(state) / float(uint(0xffffffff));
+}
+
+float randNormal(inout uint state)
+{
+    float theta = 2 * PI * randUniform(state);
+    float rho = sqrt(-2 * log(randUniform(state)));
+    return rho * cos(theta);
+}
+
+vec3 randDir(inout uint state) {
+    return normalize(vec3(
+        randNormal(state),
+        randNormal(state),
+        randNormal(state)
+    ));
+}
+
+void raySphere(
+    Ray ray,
+    Sphere sphere,
+    out bool hit,
+    out float hitDist,
+    out vec3 hitPos,
+    out vec3 hitNormal)
+{
+    vec3 rayStart = ray.pos - sphere.pos;
+    float b = 2.0 * dot(rayStart, ray.dir);
+    float c = dot(rayStart, rayStart) - sphere.radius * sphere.radius;
     float d = b * b - 4.0 * c; 
 
     if (d >= 0.0) 
@@ -31,16 +79,19 @@ void raySphere(
         if (far >= 0.0)
         {   
             hit = true;
-            normal = normalize(rayStart + rayDir * near);
+            hitDist = near;
+            hitPos = ray.pos + ray.dir * near;
+            hitNormal = normalize(rayStart + ray.dir * near);
         }
     }
     else
     {
         hit = false;
-        normal = vec3(0.0);
+        hitDist = MAX_FLOAT;
+        hitPos = vec3(MAX_FLOAT);
+        hitNormal = vec3(0.0);
     }
 }
-
 
 void main()
 {
@@ -49,27 +100,97 @@ void main()
     vec2 ndc = 2.0 * vec2(texelCoord) / screenSize - vec2(1.0);
     vec2 corrected = vec2(ndc.x * uAspectRatio, ndc.y);
 
+    uint state = texelCoord.y * screenSize.x + texelCoord.x;
+
     float fov = 60.0 * PI / 180.0;
-    float planeDist = 1.0 / tan(fov);
+    float planeDist = 1.0 / tan(0.5 * fov);
     vec3 rayDir = normalize(vec3(corrected, planeDist));
-    
     vec3 rayPos = vec3(0.0);
-    vec3 spherePos = vec3(0.0, 0.0, 2.0);
 
-    bool hit;
-    vec3 normal;
 
-    raySphere(rayPos, rayDir, spherePos, 1.0, hit, normal);
+    int numSpheres = 4;
+    Sphere spheres[] = {
+        //     position           radius       albedo               emission
+        { vec3(-1.0,  0.0,  4.0),  0.8, { vec3(1.0, 0.0, 0.0), vec3( 0.0) } },
+        { vec3( 1.0, -0.5,  4.0),  0.8, { vec3(0.0, 0.5, 1.0), vec3( 0.0) } },
+        { vec3( 0.0, -100,  0.0), 98.5, { vec3(1.0, 1.0, 1.0), vec3( 0.0) } },
+        { vec3( 0.2,  0.7,  3.5),  0.3, { vec3(0.0, 0.0, 0.0), vec3(80.0) } },
+        // { vec3( 0.0, 30.0,  0.0), 10.0, { vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0) } },
+    };
+
+    int numSamples = 128;
+    vec3 avgColor = vec3(0.0);
+
+    for (int sampleIdx = 0; sampleIdx < numSamples; sampleIdx++)
+    {
+        Ray ray = { rayPos, rayDir };
+        vec3 rayLight = vec3(0.0);
+        vec3 rayColor = vec3(1.0);
+
+        int numBounces = 6;
+
+        for (int i = 0; i < numBounces; i++)
+        {
+            bool hit = false;
+            Sphere hitSphere;
+            float minDist = MAX_FLOAT;
+            vec3 hitPos, hitNormal;
+
+
+            for (int j = 0; j < numSpheres; j++)
+            {
+                bool currHit;
+                float currHitDist;
+                vec3 currHitPos, currHitNormal;
+
+                Sphere currSphere = spheres[j];
+                raySphere(ray, currSphere, currHit, currHitDist, currHitPos, currHitNormal);
+
+                if (currHit && currHitDist < minDist)
+                {
+                    minDist = currHitDist;
+
+                    hit = true;
+                    hitSphere = currSphere;
+                    hitPos = currHitPos + 1e-4 * currHitNormal;
+                    hitNormal = currHitNormal;
+                }
+            }
+
+            if (hit)
+            {
+                vec3 dir = randDir(state);
+
+                ray.pos = hitPos;
+                ray.dir = dir * sign(dot(dir, hitNormal));
+
+                rayLight += hitSphere.material.emission * rayColor;
+                rayColor *= hitSphere.material.albedo * dot(ray.dir, hitNormal);
+            }
+            else
+            {
+                // ambient
+                rayLight += vec3(1.0, 2.0, 3.6) * rayColor;
+                break;
+            }
+        }
+
+        avgColor += rayLight;
+    }
+
+    avgColor /= numSamples;
 	
-    if (hit)
-    {
-        vec3 albedo = vec3(1.0, 0.0, 0.0);
-        vec3 color = albedo * max(dot(normal, vec3(1.0, 1.0, -1.0)), 0.0);
+    imageStore(uImageOutput, texelCoord, vec4(avgColor, 0));
 
-        imageStore(uImageOutput, texelCoord, vec4(color, 0));
-    }
-    else
-    {
-        imageStore(uImageOutput, texelCoord, vec4(0.0));
-    }
+    // if (hit)
+    // {
+    //     vec3 albedo = vec3(1.0, 0.0, 0.0);
+    //     vec3 color = albedo * max(dot(normal, 5 * vec3(1.0, 1.0, -1.0)), 0.0);
+
+    //     imageStore(uImageOutput, texelCoord, vec4(color, 0));
+    // }
+    // else
+    // {
+    //     imageStore(uImageOutput, texelCoord, vec4(0.0));
+    // }
 }
