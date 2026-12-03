@@ -1,15 +1,74 @@
 #version 430 core
 
+const float PI = 3.14159265359;
+const float MAX_FLOAT = 3.402823466E+38;
+
 layout (local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 layout (rgba32f, binding = 0) uniform image2D uImageOutput;
 
-void main() {
-    vec4 value = vec4(0.0, 0.0, 0.0, 1.0);
+
+void raySphere(
+    vec3 rayStart,
+    vec3 rayDir,
+    float sphereRadius,
+    out bool hit,
+    out float distToSphere,
+    out float distThroughSphere)
+{
+    float b = 2.0 * dot(rayStart, rayDir);
+    float c = dot(rayStart, rayStart) - sphereRadius * sphereRadius;
+    float d = b * b - 4.0 * c; 
+
+    if (d >= 0.0) 
+    {
+        float s = sqrt(d);
+        float near = max(0.0, (-b - s) / 2.0);
+        float far = (-b + s) / 2.0;
+
+        if (far >= 0.0)
+        {   
+            hit = true;
+            distToSphere = near;
+            distThroughSphere = far - near;
+        }
+    }
+    else
+    {
+        hit = false;
+        distToSphere = MAX_FLOAT;
+        distThroughSphere = 0.0;
+    }
+}
+
+
+void main()
+{
     ivec2 texelCoord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 screenSize = ivec2(gl_NumWorkGroups.xy);
+    vec2 ndc = 2.0 * vec2(texelCoord) / screenSize - vec2(1.0);
+
+    float fov = 60.0 * PI / 180.0;
+    float planeDist = 1.0 / tan(fov);
+    vec3 rayDir = normalize(vec3(ndc, planeDist));
+    
+    vec4 value = vec4(0.0, 0.0, 0.0, 1.0);
+
+    bool hit;
+    float distToSphere;
+    float distThroughSphere;
+
+    raySphere(vec3(0.0, 0.0, -5.0), rayDir, 2, hit, distToSphere, distThroughSphere);
 	
     value.x = float(texelCoord.x) / (gl_NumWorkGroups.x);
     value.y = float(texelCoord.y) / (gl_NumWorkGroups.y);
 
-    imageStore(uImageOutput, texelCoord, value);
+    if (hit)
+    {
+        imageStore(uImageOutput, texelCoord, value);
+    }
+    else
+    {
+        imageStore(uImageOutput, texelCoord, vec4(0.0));
+    }
 }
