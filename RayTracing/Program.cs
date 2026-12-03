@@ -169,6 +169,11 @@ public class Program
         _gl.UseProgram(computeProgram);
         _gl.ActiveTexture(TextureUnit.Texture0);
         _gl.BindTexture(TextureTarget.Texture2D, _texture);
+
+        var aspectRatioLoc = _gl.GetUniformLocation(computeProgram, "uAspectRatio");
+        var aspectRatio = (float)_window.Size.X / _window.Size.Y;
+
+        _gl.Uniform1(aspectRatioLoc, aspectRatio);
         _gl.DispatchCompute((uint)_window.Size.X, (uint)_window.Size.Y, 1);
         _gl.MemoryBarrier(MemoryBarrierMask.ShaderImageAccessBarrierBit);
 

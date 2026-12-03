@@ -7,15 +7,17 @@ layout (local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 layout (rgba32f, binding = 0) uniform image2D uImageOutput;
 
+uniform float uAspectRatio;
 
 void raySphere(
-    vec3 rayStart,
+    vec3 rayPos,
     vec3 rayDir,
+    vec3 spherePos,
     float sphereRadius,
     out bool hit,
-    out float distToSphere,
-    out float distThroughSphere)
+    out vec3 normal)
 {
+    vec3 rayStart = rayPos - spherePos;
     float b = 2.0 * dot(rayStart, rayDir);
     float c = dot(rayStart, rayStart) - sphereRadius * sphereRadius;
     float d = b * b - 4.0 * c; 
@@ -29,15 +31,13 @@ void raySphere(
         if (far >= 0.0)
         {   
             hit = true;
-            distToSphere = near;
-            distThroughSphere = far - near;
+            normal = normalize(rayStart + rayDir * near);
         }
     }
     else
     {
         hit = false;
-        distToSphere = MAX_FLOAT;
-        distThroughSphere = 0.0;
+        normal = vec3(0.0);
     }
 }
 
@@ -47,25 +47,26 @@ void main()
     ivec2 texelCoord = ivec2(gl_GlobalInvocationID.xy);
     ivec2 screenSize = ivec2(gl_NumWorkGroups.xy);
     vec2 ndc = 2.0 * vec2(texelCoord) / screenSize - vec2(1.0);
+    vec2 corrected = vec2(ndc.x * uAspectRatio, ndc.y);
 
     float fov = 60.0 * PI / 180.0;
     float planeDist = 1.0 / tan(fov);
-    vec3 rayDir = normalize(vec3(ndc, planeDist));
+    vec3 rayDir = normalize(vec3(corrected, planeDist));
     
-    vec4 value = vec4(0.0, 0.0, 0.0, 1.0);
+    vec3 rayPos = vec3(0.0);
+    vec3 spherePos = vec3(0.0, 0.0, 2.0);
 
     bool hit;
-    float distToSphere;
-    float distThroughSphere;
+    vec3 normal;
 
-    raySphere(vec3(0.0, 0.0, -5.0), rayDir, 2, hit, distToSphere, distThroughSphere);
+    raySphere(rayPos, rayDir, spherePos, 1.0, hit, normal);
 	
-    value.x = float(texelCoord.x) / (gl_NumWorkGroups.x);
-    value.y = float(texelCoord.y) / (gl_NumWorkGroups.y);
-
     if (hit)
     {
-        imageStore(uImageOutput, texelCoord, value);
+        vec3 albedo = vec3(1.0, 0.0, 0.0);
+        vec3 color = albedo * max(dot(normal, vec3(1.0, 1.0, -1.0)), 0.0);
+
+        imageStore(uImageOutput, texelCoord, vec4(color, 0));
     }
     else
     {
