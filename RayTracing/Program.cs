@@ -1,5 +1,4 @@
 ﻿using System.Drawing;
-using Silk.NET.Input;
 using Silk.NET.Maths;
 using Silk.NET.OpenGL;
 using Silk.NET.Windowing;
@@ -14,6 +13,7 @@ public class Program
     private static uint _vbo;
     private static uint _ebo;
     private static uint _fullscreenProgram;
+    private static uint _computeProgram;
     private static uint _texture;
 
     public static void Main()
@@ -50,10 +50,10 @@ public class Program
         float[] vertices =
         [
              1.0f,  1.0f,  0.0f,
-                 1.0f, -1.0f,  0.0f,
-                -1.0f, -1.0f,  0.0f,
-                -1.0f,  1.0f,  0.0f,
-            ];
+             1.0f, -1.0f,  0.0f,
+            -1.0f, -1.0f,  0.0f,
+            -1.0f,  1.0f,  0.0f,
+        ];
 
         _vbo = _gl.GenBuffer();
         _gl.BindBuffer(BufferTargetARB.ArrayBuffer, _vbo);
@@ -69,7 +69,7 @@ public class Program
         uint[] indices =
         [
             0u, 1u, 3u,
-                1u, 2u, 3u
+            1u, 2u, 3u
         ];
 
         _ebo = _gl.GenBuffer();
@@ -157,25 +157,12 @@ public class Program
             throw new Exception(
                 "Compute shader failed to compile: " + _gl.GetShaderInfoLog(computeShader));
 
-        var computeProgram = _gl.CreateProgram();
-        _gl.AttachShader(computeProgram, computeShader);
-        _gl.LinkProgram(computeProgram);
+        _computeProgram = _gl.CreateProgram();
+        _gl.AttachShader(_computeProgram, computeShader);
+        _gl.LinkProgram(_computeProgram);
 
-        _gl.DetachShader(computeProgram, computeShader);
+        _gl.DetachShader(_computeProgram, computeShader);
         _gl.DeleteShader(computeShader);
-
-        // execute compute shader
-
-        _gl.UseProgram(computeProgram);
-        _gl.ActiveTexture(TextureUnit.Texture0);
-        _gl.BindTexture(TextureTarget.Texture2D, _texture);
-
-        var aspectRatioLoc = _gl.GetUniformLocation(computeProgram, "uAspectRatio");
-        var aspectRatio = (float)_window.Size.X / _window.Size.Y;
-
-        _gl.Uniform1(aspectRatioLoc, aspectRatio);
-        _gl.DispatchCompute((uint)_window.Size.X, (uint)_window.Size.Y, 1);
-        _gl.MemoryBarrier(MemoryBarrierMask.ShaderImageAccessBarrierBit);
 
         // cleaning up
 
@@ -191,8 +178,27 @@ public class Program
 
     }
 
+    private static int _frameNumber = 0;
+
     public unsafe static void OnUpdate(double _)
     {
+        // execute compute shader
+
+        _gl.UseProgram(_computeProgram);
+
+        _gl.ActiveTexture(TextureUnit.Texture0);
+        _gl.BindTexture(TextureTarget.Texture2D, _texture);
+
+        var aspectRatioLoc = _gl.GetUniformLocation(_computeProgram, "uAspectRatio");
+        var aspectRatio = (float)_window.Size.X / _window.Size.Y;
+        _gl.Uniform1(aspectRatioLoc, aspectRatio);
+
+        var frameNumberLoc = _gl.GetUniformLocation(_computeProgram, "uFrameNumber");
+        _gl.Uniform1(frameNumberLoc, _frameNumber);
+
+        _gl.DispatchCompute((uint)_window.Size.X, (uint)_window.Size.Y, 1);
+        _gl.MemoryBarrier(MemoryBarrierMask.ShaderImageAccessBarrierBit);
+
         // render to screen
 
         _gl.Viewport(0, 0, (uint)_window.Size.X, (uint)_window.Size.Y);
@@ -202,12 +208,18 @@ public class Program
         _gl.BindVertexArray(_vao);
 
         _gl.UseProgram(_fullscreenProgram);
+
         _gl.ActiveTexture(TextureUnit.Texture0);
         _gl.BindTexture(TextureTarget.Texture2D, _texture);
+
         _gl.Uniform1(2, 0);
 
         _gl.DrawElements(PrimitiveType.Triangles, 6, DrawElementsType.UnsignedInt, null);
 
+        // post-frame stuff
+
         // _window.SwapBuffers();
+
+        _frameNumber += 1;
     }
 }

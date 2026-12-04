@@ -27,6 +27,7 @@ layout (local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 
 layout (rgba32f, binding = 0) uniform image2D uImageOutput;
 
+uniform int uFrameNumber;
 uniform float uAspectRatio;
 
 // helper functions
@@ -100,7 +101,9 @@ void main()
     vec2 ndc = 2.0 * vec2(texelCoord) / screenSize - vec2(1.0);
     vec2 corrected = vec2(ndc.x * uAspectRatio, ndc.y);
 
-    uint state = texelCoord.y * screenSize.x + texelCoord.x;
+    uint state = texelCoord.y * screenSize.x
+               + texelCoord.x
+               + uFrameNumber * screenSize.x * screenSize.y;
 
     float fov = 60.0 * PI / 180.0;
     float planeDist = 1.0 / tan(0.5 * fov);
@@ -108,17 +111,18 @@ void main()
     vec3 rayPos = vec3(0.0);
 
 
-    int numSpheres = 4;
+    int numSpheres = 5;
     Sphere spheres[] = {
         //     position           radius       albedo               emission
         { vec3(-1.0,  0.0,  4.0),  0.8, { vec3(1.0, 0.0, 0.0), vec3( 0.0) } },
-        { vec3( 1.0, -0.5,  4.0),  0.8, { vec3(0.0, 0.5, 1.0), vec3( 0.0) } },
-        { vec3( 0.0, -100,  0.0), 98.5, { vec3(1.0, 1.0, 1.0), vec3( 0.0) } },
-        { vec3( 0.2,  0.7,  3.5),  0.3, { vec3(0.0, 0.0, 0.0), vec3(80.0) } },
+        { vec3( 0.7, -0.3,  2.5),  0.4, { vec3(0.0, 0.5, 1.0), vec3( 0.0) } },
+        { vec3( 0.0, -100,  0.0), 99.3, { vec3(1.0, 1.0, 1.0), vec3( 0.0) } },
+        { vec3( 0.2,  0.3,  3.5),  0.3, { vec3(0.0, 0.0, 0.0), vec3(80.0) } },
+        { vec3( 0.0,  200,  0.0),  100, { vec3(0.0, 0.0, 0.0), vec3( 5.0) } },
         // { vec3( 0.0, 30.0,  0.0), 10.0, { vec3(0.0, 0.0, 0.0), vec3(1.0, 1.0, 1.0) } },
     };
 
-    int numSamples = 128;
+    int numSamples = 8;
     vec3 avgColor = vec3(0.0);
 
     for (int sampleIdx = 0; sampleIdx < numSamples; sampleIdx++)
@@ -127,7 +131,7 @@ void main()
         vec3 rayLight = vec3(0.0);
         vec3 rayColor = vec3(1.0);
 
-        int numBounces = 6;
+        int numBounces = 4;
 
         for (int i = 0; i < numBounces; i++)
         {
@@ -179,8 +183,18 @@ void main()
     }
 
     avgColor /= numSamples;
-	
-    imageStore(uImageOutput, texelCoord, vec4(avgColor, 0));
+
+    if (uFrameNumber == 0)
+    {
+        imageStore(uImageOutput, texelCoord, vec4(avgColor, 0));
+    }
+    else
+    {
+        vec3 lastColor = imageLoad(uImageOutput, texelCoord).rgb;
+        vec3 finalColor = mix(lastColor, avgColor, 0.01);
+        
+        imageStore(uImageOutput, texelCoord, vec4(finalColor, 0));
+    }
 
     // if (hit)
     // {
